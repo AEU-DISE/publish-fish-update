@@ -1,0 +1,453 @@
+---
+title: "clean_fish_tables_update"
+author: "Lisa Vance"
+date: "2026-08-06"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE)
+```
+
+
+```{r load }
+library(tidyverse)
+library(lubridate)
+library(anytime)
+library(stringr)
+library(magrittr)
+library(kableExtra)
+library(viridis)
+library(plotly)
+library(tidylog)
+
+Sys.setenv(TZ = "America/Los_Angeles")
+```
+
+# A. Import in data
+
+## 1. Save tables into Data folder.
+## 2. Read in file
+
+
+```{r importdata}
+# Data retrieved date noted in file name from Access 
+# Read in catch from folder
+filenames <- list.files("data_raw/Catch", pattern="*.csv", full.names=TRUE)
+Catchread <- lapply(filenames, read.csv)
+# Bind fish catch files together
+fish_catch <- bind_rows(Catchread, .id = "column_label")
+effort <- read.csv("data_raw/YBFMP_TrapHours_2010_2025.csv")
+fish_stations <- read.csv("data_raw/YBFMP_Stations_Coordinates_Info_20250219.csv")
+fish_ref <- read.csv("data_raw/Sample_20260310.csv")
+fish_tax <- read.csv("data_raw/OrganismsLookUp_20250214.csv") #updates to shrimp genus and lamprey genus
+fish_tax_ed <- read.csv("data_raw/FishTaxonomyKISTERS.csv") #Edited for KISTERS, only has species present
+smelt_gen <- read.csv("data_raw/SmeltGenetics_20250317.csv")
+salm_gen <- read.csv("data_raw/SalmGenetics_20260324.csv")
+salm_gen2 <- read.csv("data_raw/gemlabgenetics.csv")
+seine <- read.csv("data_raw/SeineEffort_20260310.csv")
+trap <- read.csv("data_raw/TrapEffort_20260310.csv")
+#cwt <- read.csv("data_raw/CWT_20210722.csv")
+iepfishcodes <- readxl::read_excel("data_raw/IEPFishCodes.xlsx", sheet = 2) %>% as.data.frame() %>%
+  select(IEPFishCode, CommonName, Taxa = ScientificName) %>%
+  filter(!(IEPFishCode %in% c("STRBA0", "STRBA1", "STRBA2", "STRBA3"))) 
+str(fish_ref)
+```
+
+#  B. Structural QA/QC
+
+##3. Clean up tables
+
+- remove certain columns
+- filter levels
+- clean up categorical variable naming (e.g. rename levels)
+- add columns
+- rename columns
+- remove NAs
+
+```{r clean}
+# Sample 
+fish_ref_clean <- fish_ref %>% 
+  select(-c(YSI.Handheld..,DataCorrectionComments, UserName:s_Lineage, Entered.By, Checked.By)) %>%
+  filter(!StationCode %in% c("STB", "STB3", "STB5", "STFP", "YBSP1", "CCS5", "CCS6")) %>%
+  mutate(StationCode = replace(StationCode, StationCode == "STS", "BL4"),
+         StationCode = replace(StationCode, StationCode == "YBSP1", "YB")) %>%
+  mutate(StationCode = replace(as.character(StationCode), StationCode == "LI", "LIS")) %>%
+  mutate(MethodCode = replace(MethodCode, MethodCode == "FNET", "FKTR")) %>%
+  mutate(Datetime = paste(SampleDate, SampleTime, sep = " "),
+         Datetime = mdy_hms(Datetime),
+         SampleDate = as.Date(SampleDate,format ="%m/%d/%Y"),
+         SampleTime = parse_date_time(SampleTime, '%I:%M:%S %p')) %>%
+  filter(MethodCode %in% c("FKTR", "BSEIN", "RSTR"),
+         !is.na(SampleID),
+         !(is.na(Datetime))) %>%
+  rename(WaterTemp = WaterTemperature,
+         SpecificConductance = SpCnd,
+         MicrocystisRank = MicrocystisVisualRank,
+         GearCode = GearID,
+         EventID = SampleID)%>%
+  filter(!(EventID == "6600" | EventID == "7749" | EventID == "4779" |
+           EventID == "6861" | EventID == "6862" | EventID == "7533")) %>% #filters duplicated entries found in JTs beach seine analysis
+  mutate(across(.cols = c(GearCode, WeatherCode), .fns = na_if, "")) %>%    #update this for updated dplyr function?
+    filter(lubridate::year(Datetime) < 2026) %>%
+  mutate(SampleAltered = ifelse(SampleDate<ymd("2025-10-01"), NA, SampleAltered)) %>%
+  select(EventID, StationCode, Datetime, SampleDate, WaterTemp, SpecificConductance, Conductivity, Turbidity, DO, pH, Secchi, WeatherCode, VegetationRank, MicrocystisRank, MethodCode, GearCode, GearConditionCode, SampleAltered) %>%
+  filter(Datetime<"2025-10-01")%>%
+  arrange(Datetime)
+
+unique(fish_ref_clean$VegetationRank)
+unique(fish_ref_clean$GearConditionCode)
+unique(fish_ref_clean$StationCode)
+unique(fish_ref_clean$MethodCode)
+unique(fish_ref_clean$GearCode)
+```
+
+
+#Stations cleanup
+```{r}
+# Station Number
+staNum_clean <- fish_stations %>%
+  select(c(1,2)) %>%
+  rename(StationCode = Station.Name,
+         StationNumber = Station.Number)
+
+# Station clean
+fish_stations_only <- fish_stations %>% 
+  filter(grepl("FISH", Databases)) %>%
+  select(StationCode = Station.Name, 
+         StationName = Station.Name..Long.,
+         StationNumber = Station.Number,
+         Latitude, Longitude, 
+         PeriodOfRecordFrom = Period.of.Record..From.,
+         PeriodOfRecordTo = Period.of.Record..To.,
+         MonitoringType = Monitoring.Type)%>%
+  mutate(MethodCode = case_when(StationCode == "STTD"~ "RSTR",
+                                StationCode == "PCS"~ "FKTR",
+                                TRUE~"BSEIN"))
+
+
+```
+
+#edit this section to match cleaned up data from double entry
+```{r}
+# Catch
+fish_catch_clean0 <- fish_catch %>%
+  select(-c(s_ColLineage:s_Lineage,  Direct.Take:Indirect.Take, column_label)) %>%
+  mutate(OrganismCode = ifelse(as.character(OrganismCode) == "lp", "LP", as.character(OrganismCode)),
+         OrganismCode = ifelse(as.character(OrganismCode) == "tfs", "TFS", as.character(OrganismCode)),
+  OrganismCode = ifelse(as.character(OrganismCode) == "SF", "PKN", as.character(OrganismCode))) %>%
+  rename(FishIDComments = Comments,
+         PlusCount = Plus.Count, 
+         Expression = Spawning.Condition,
+         GeneticSample = Genetic.Sample,
+         RaceByLength = Race,
+         EventID = SampleID) %>%
+  filter(!(EventID == "6600" | EventID == "7749")) %>%   #removes duplicate entries found in JTs beach seine analysis
+  mutate(Dead = replace(Dead, Dead == "yes", "Yes")) %>%
+  mutate(SampleID = 1:nrow(.)) %>%
+  mutate(RaceByLength = 
+        ifelse(RaceByLength %in% c("f", "F"), "Fall",
+        ifelse(RaceByLength == "S", "Spring",
+        ifelse(RaceByLength == "LF", "LateFall",
+        ifelse(RaceByLength == "W", "Winter",                     
+               ifelse((RaceByLength == "U" | RaceByLength == "" | RaceByLength == "n/p"), NA, as.character(RaceByLength))))))) %>%
+  mutate(RaceByLength = ifelse(FishTagID %in% c("2019Ad_plus-F_285", "2019Ad_plus-F_281" ), "Fall", 
+ifelse(FishTagID == "2019Ad_plus-F_278", "LateFall", as.character(RaceByLength)))) %>%
+  mutate(Sex = ifelse(Sex == "Female", "F",
+               ifelse(Sex == "Male", "M",
+               ifelse(Sex == "Unknown", "U", NA)))) %>%
+  mutate(FishTagID = str_replace_all(FishTagID, "2019Ad_Plus", "2019Ad_plus")) %>%
+  mutate(MarkCode = ifelse(MarkCode == "none", "None",
+                    ifelse(MarkCode == "n/p", NA, as.character(MarkCode)))) %>%
+  mutate(Expression = 
+        ifelse(Expression == "Expressing Eggs", "EGGS",
+        ifelse(Expression == "Expressing Milt", "MILT",
+               NA))) %>%
+  mutate(StageCode = 
+           ifelse(as.character(StageCode) == "CHN_S", "SMT",
+          ifelse(as.character(StageCode) == "CHN_P", "PAR",
+         ifelse(as.character(StageCode) == "CHN_X", "TRS",              ifelse(substring(FishTagID, 1L, 1L) == "A", "ADT",
+        NA))))) %>%
+  rename(FishGenID = FishTagID) %>%
+    mutate(PlusCount = replace(PlusCount, is.na(ForkLength) & Count >1, TRUE),
+      PlusCount = replace(PlusCount, !is.na(ForkLength) & Count == 1, FALSE)) %>% #identify plus counts if no measurements and count >1. If measurement included, plus count should be FALSE.
+  filter(!is.na(EventID),# remove if no ID
+         Count != 0)# remove count = 0 
+
+# Make SampleID and OrganismID
+fish_catch_clean <- left_join(fish_catch_clean0, fish_ref_clean %>% select(EventID, Datetime, StationCode)) %>%
+  arrange(Datetime, StationCode) %>%
+  mutate(Year = year(Datetime),
+         Date = date(Datetime)) %>%
+  mutate(OrganismCode = ifelse(Date>= as.Date("2021-08-09") & OrganismCode %in% c("BFK", "RFK"), "KLF", OrganismCode)) %>%
+  group_by(Year, OrganismCode) %>%
+  mutate(num = 1:n()) %>%
+  ungroup() %>%
+    group_by(Datetime, StationCode, OrganismCode, Year,) %>%
+  mutate(SampleID = paste0(format(Datetime,"%Y%m%d_%H%M"), "_", StationCode, "_", OrganismCode),
+         OrganismID = ifelse(!is.na(ForkLength) | !is.na(TotalLength), paste0(Year, "_", OrganismCode, num), NA)) %>%
+  ungroup() %>%   
+  filter(Date<"2025-10-01") %>%
+  select( -Datetime, -Date,  -StationCode, -num, -Year)
+
+# Make all consistent "minus"
+fish_catch_clean$FishGenID <- gsub("minus", "min", fish_catch_clean$FishGenID)
+fish_catch_clean$FishGenID <- gsub("min", "minus", fish_catch_clean$FishGenID)
+
+# Checks of variable codes
+unique(fish_catch_clean$MarkCode)
+unique(fish_catch_clean$StageCode) ### Check if there are changes
+unique(fish_catch_clean$Expression) ##updated for renamed column spawningcondition -> expression
+unique(fish_catch_clean$Sex)
+unique(fish_catch_clean$RaceByLength)
+
+# QA/QC further checks
+#FishTagIDs <- filter(fish_catch_clean, FishTagID != "")
+noCount <- filter(fish_catch_clean, Count == 0 | is.na(Count) | Count == "") 
+needRace <- filter(fish_catch_clean, is.na(RaceByLength) & OrganismCode == "CHN" & !is.na(ForkLength))
+
+#correct gen tag numbers that were mistyped
+fish_catch_clean$FishGenID[fish_catch_clean$EventID == 10348 & fish_catch_clean$ForkLength == 830] <- "2023_ACHN_001"
+fish_catch_clean$FishGenID[fish_catch_clean$EventID == 10350 & fish_catch_clean$ForkLength == 762] <- "2023_ACHN_002"
+fish_catch_clean$FishGenID[fish_catch_clean$EventID == 10354 & fish_catch_clean$ForkLength == 798] <- "2023_ACHN_003"
+fish_catch_clean$FishGenID[fish_catch_clean$EventID == 10355 & fish_catch_clean$ForkLength == 761] <- "2023_ACHN_005"
+fish_catch_clean$FishGenID[fish_catch_clean$EventID == 10355 & fish_catch_clean$ForkLength == 889] <- "2023_ACHN_004"
+fish_catch_clean$FishGenID[fish_catch_clean$EventID == 9869 & fish_catch_clean$ForkLength == 775] <- "2022_ACHN_006"
+fish_catch_clean$FishIDComments[fish_catch_clean$EventID == 9869 & fish_catch_clean$ForkLength == 775] <- "Floy Tag #470"
+
+# find duplicated data discovered during beach seine data analysis for paper in progress
+BL12016 <- filter(fish_catch_clean, EventID == "6760")
+BL12016dup <- filter(fish_catch_clean, EventID == "6758") #no FL entered so this is duplicated entry (discovered in JTs beach seine analysis) - remove
+BL52011 <- filter(fish_catch_clean, EventID == "4779") # seine was re-done - delete this data
+BL52011dup <- filter(fish_catch_clean, EventID == "4780") #second seine done due to gear issue- keep this data (discovered in JTs beach seine analysis) 
+
+BL52017 <- filter(fish_catch_clean, EventID == "7534") #first seine
+BL52017dup <- filter(fish_catch_clean, EventID == "7533") #second seine done to catch CHN for diet study, remove per find in JTs beach seine analysis paper - remove this entry
+
+March2016 <- filter(fish_catch_clean, EventID == "6861") #first of 3 seines done - delete record (beach seine analysis)
+March2016B <- filter(fish_catch_clean, EventID == "6862") #second of 3 seines done - delete record (beach seine analysis)
+March2016C <- filter(fish_catch_clean, EventID == "6863") # third seine done - keep this record
+
+#remove the confirmed duplicate Event ID 
+fish_catch_clean <- fish_catch_clean %>%
+  filter(!(EventID == "4779" | EventID == "6600" | EventID == "6861" |
+             EventID == "6862" | EventID == "7533" | EventID == "7749"))
+
+#all duplicated instances discovered in beach seine analysis removed
+
+```
+
+#taxa likely to stay same post transition to double entry?
+```{r}
+# Taxa
+fish_tax_clean <- fish_tax %>%
+  select(OrganismCode, CommonName, Native, Phylum, Class, Order, Family, Genus, Species) %>%
+  mutate(Species = replace(Species, is.na(Species), "spp."),
+         CommonName = replace(CommonName, CommonName == "AMMOCOETE LAMPREY", "Ammocoete Lamprey"),
+         Phylum = replace(Phylum, OrganismCode == "AMM", "Chordata"),
+         Class = replace(Class, OrganismCode == "AMM", "Cephalaspidomorphi"),
+         Order = replace(Order, OrganismCode == "AMM", "Petromyzontiformes"),
+         Family = replace(Family, OrganismCode == "AMM", "Petromyzontidae"),
+         Genus = replace(Genus, OrganismCode == "AMM", "Lampetra")) %>%
+   mutate(Native = ifelse(OrganismCode %in% c("RFK", "KLF"), "I", Native)) %>%
+  mutate(Species = tolower(Species))%>%
+  mutate(Taxa = ifelse(is.na(Genus), paste(Family, Species), paste(Genus, Species)),
+         Taxa = replace(Taxa, Taxa == "Menidia beryllina", "Menidia audens"),
+         Taxa = replace(Taxa, Taxa == "Hysterocarpus traski", "Hysterocarpus traskii"),
+         Taxa = replace(Taxa, Taxa == "NoCatch", NA)) %>% 
+  mutate(Species = replace(Species, OrganismCode == "MSS", "audens"),
+         Genus = replace(Genus, OrganismCode == "KLF", "Lucania"))
+
+# fish_tax_ed_clean <- fish_tax_ed %>%
+  # dplyr::rename(OrganismCode = OrganismCode_FISH)
+```
+
+#confirm what is needed in this section 
+```{r}
+# Seine
+seine_clean <- seine %>%
+  select(c(EventID = SampleID, SeineLength, SeineWidth, SeineDepth, Volume=VolumeSeined, SubstrateCode, HabitatType, SeineComments = Comments, Tide_Seine = Tide, ConditionCode))  %>%
+  mutate(SubstrateCode = case_when(
+    as.character(SubstrateCode) %in% c("Gravel", "grv", "GR", "mud and gr") ~
+             "GRV",
+             as.character(SubstrateCode) %in% c("Mud", "MD", "md", "mud") ~ "MUD",
+             as.character(SubstrateCode) %in% c("PV", "Pavement") ~ "PAV",
+             as.character(SubstrateCode) %in% c("Vegetation", "VG", "mud/veg")~"AVG",
+             as.character(SubstrateCode) %in% c("Sand", "SN", "silt")~"SND",
+             as.character(SubstrateCode) == "grass"~"TVG",
+             as.character(SubstrateCode) == "" ~ NA_character_,
+             TRUE ~ as.character(SubstrateCode))) %>%
+  mutate(HabitatType = replace(HabitatType, HabitatType == "Rip", "RIP"),
+         HabitatType = replace(HabitatType, HabitatType == "Veg", "VEG")) %>%
+  mutate(across(.cols = c(HabitatType, Tide_Seine), .fns = na_if, "")) %>%
+    filter(!(EventID == "4779" | EventID == "6600" | EventID == "6861" |
+             EventID == "6862" | EventID == "7533" | EventID == "7749")) # removes duplicated entries found in beach seine analysis
+unique(seine_clean$HabitatType) #good
+unique(seine_clean$SubstrateCode) # good
+unique(seine_clean$Region)
+unique(seine_clean$Tide_Seine)
+```
+
+#confirm what will be needed for effort
+```{r}
+# Trap
+trap_clean <- left_join(fish_ref_clean %>% select(StationCode, MethodCode,SampleDate, Datetime, EventID),trap %>% select(EventID = SampleID, Comments, TrapStatus, Tide, Rev.Counter)) %>%
+  mutate(effort.hrs = NA,
+         TotalRevs = NA) %>%
+  rename(TrapComments = Comments,
+         EffortHours = effort.hrs,
+         RevCounter = Rev.Counter) %>%
+  select(StationCode, MethodCode,SampleDate, Datetime, EventID, TrapStatus, Tide, EffortHours, RevCounter, TotalRevs, TrapComments) %>%
+  filter(SampleDate<as.Date("2010-01-01"),
+         MethodCode %in% c("FKTR", "RSTR")) %>%
+   mutate(across(.cols = c(Tide, TrapStatus), .fns = na_if, ""))
+
+unique(trap_clean$TrapStatus)
+unique(trap_clean$Tide)
+
+
+# Effort
+effort_clean <- effort %>%
+  mutate(Datetime = lubridate::ymd_hms(Datetime),
+         SampleDate = lubridate::ymd(SampleDate),
+         MethodCode = factor(MethodCode),
+         StationCode = factor(StationCode)) %>%
+  rename(TrapComments = Comments,
+         EffortHours = effort.hrs,
+         EventID = SampleID)%>%
+   mutate(across(.cols = c(Tide), .fns = na_if, ""))
+
+# Combine trap effort (2010 - .) with other trap (prior to 2010) so you get trap status 
+trapeffort_clean <- rbind(trap_clean, effort_clean) %>%
+  rename(Tide_Trap = Tide)
+
+unique(effort_clean$Tide)
+unique(trapeffort_clean$Tide)
+```
+
+#determine how genetics qc changes with updates - only salmon change or all?
+```{r}
+## genetics ##
+smelt_gen_clean <- smelt_gen %>%
+  dplyr::rename(FishGenID = FishTagID,
+                GeneticID = SPECIES..Assay.ID.,
+                qDSM = q..DS.,
+                qLFS = q..LF.,
+                qWAG = q..WK.,
+                NumChrom = X..Chroms,
+                VShape = V.shape,
+                Comments_Smelt = COMMENTS)%>%
+  mutate(
+    SmeltGeneticRowID = 1:nrow(.),
+    GeneticID = case_when(
+    GeneticID == "hybrid (LFS/WAG)" ~ "HYB_LFS_WAG",
+    GeneticID == "hybrid (DSM/WAG)" ~ "HYB_DSM_WAG",
+    GeneticID == "missing data" ~ "UNK",
+    GeneticID == "" ~ "UNK",
+    TRUE ~ as.character(GeneticID))) %>%
+  select(SmeltGeneticRowID, FishGenID, qDSM, qWAG, qLFS, GeneticID, VShape, Comments_Smelt) 
+
+unique(smelt_gen_clean$GeneticID)
+unique(smelt_gen_clean$VShape)
+```
+
+
+
+```{r}
+alm_gen_clean <- salm_gen %>%
+  dplyr::rename(FishGenID = FishTagID,
+    GeneticID = BestEstimate,
+                GeneticID2 = X2ndBestEstimate,
+                Comments_Salmon = Comments)  %>%
+  mutate(SalmGeneticRowID = 1:nrow(.),
+    GeneticID = case_when(
+    GeneticID %in% c("f", "F")~ "Fall",
+    GeneticID == "S"~ "Spring",
+    GeneticID == "LF"~ "LateFall",
+    GeneticID == "W"~ "Winter",
+    GeneticID %in% c("U", "")~ "n/p", 
+    TRUE ~ as.character(GeneticID))) %>%
+  mutate(GeneticID2 = case_when(
+    GeneticID2 %in% c("f", "F")~ "Fall",
+    GeneticID2 == "S"~ "Spring",
+    GeneticID2 == "LF"~ "LateFall",
+    GeneticID2 == "W"~ "Winter",
+    GeneticID2 %in% c("U", "")~ "n/p", 
+    TRUE ~ as.character(GeneticID2))) %>%
+  mutate(Comments_SalmonDataUsage = "Please contact Mariah Meek (mhmeek@msu.edu) if you wish to share or publish any salmonid genetics data") %>%
+    mutate(Comments_SalmonDataUsage = case_when(FishGenID == "2024_ACHN_001"  ~ NA,
+                                              FishGenID == "2024_ACHN_002" ~ NA,
+                                              FishGenID == "2024_ACHN_003" ~ NA,
+                                              FishGenID == "2024_ACHN_004" ~ NA,
+                                              FishGenID == "2024_ACHN_005" ~ NA,
+                                              FishGenID == "2024_ACHN_006" ~ NA,
+                                              FishGenID == "2024_ACHN_007" ~ NA,
+                                              FishGenID == "2024_ACHN_008"  ~ NA,
+                                              FishGenID == "2024_ACHN_009" ~ NA,
+                                              FishGenID == "2024_ACHN_010" ~ NA,
+                                              FishGenID == "2024_ACHN_011" ~ NA,
+                                              FishGenID == "2024_ACHN_012" ~ NA,
+                                              FishGenID == "2024_ACHN_013" ~ NA,
+                                              FishGenID == "2024_ACHN_014" ~ NA,
+                                              FishGenID == "2024_ACHN_015" ~ NA,
+                                              FishGenID == "2024_ACHN_016" ~ NA,
+                                              FishGenID == "2024_ACHN_017" ~ NA,
+                                              FishGenID == "2024_ACHN_018" ~ NA,
+                                              FishGenID == "2024Ad_plus-W_007" ~ NA,
+                                              FishGenID == "2024Ad_plus-W_008" ~ NA,
+                                              FishGenID == "2024Ad_plus-W_009" ~ NA,
+                                              TRUE ~ Comments_SalmonDataUsage)) %>% 
+  select(SalmGeneticRowID, FishGenID, GeneticID, Probability1 = Prob1, GeneticID2, Probability2 = Prob2, Comments_Salmon, Comments_SalmonDataUsage)
+unique(salm_gen_clean$GeneticID)
+
+salm_gen_clean$FishGenID <- gsub("minus", "min", salm_gen_clean$FishGenID)
+salm_gen_clean$FishGenID <- gsub("min", "minus", salm_gen_clean$FishGenID)
+
+## clean up and add GEM lab genetics to file
+salm3 <- salm_gen2 %>% 
+  select(-c(X, Fall, Late_fall, Spring, Winter)) %>% 
+  rename(FishGenID = FishTagID,
+         GeneticID = BestEstimate,
+         Comments_Salmon = Comments, 
+         RunID = Run.ID,
+         Probability1 = Prob1)
+
+salm_gen_clean <- bind_rows(salm_gen_clean, salm3)
+
+```
+
+# C. Content QA/QC
+
+## 4. Clean Sampling (Event) Information
+
+### a) Join effort and sampling tables
+### b) Remove known incorrect IDs, replace with corrected dates from effort file
+```{r}
+#remove rows with comments that indicate the fyke was not set (copied over from effort file)
+# 7641, 8050, 9261, 9505, 9515, 10558 - screw trap not set (copied over from effort file)
+# 10746 was check date (copied over from effort file)
+fykeNotSet_ids <- c(3192, 7118, 7641, 8050, 8051, 8361, 9261, 
+                    9406, 9407, 9408, 9409, 9410, 9485, 9505,
+                    9515, 9920, 9950, 10490, 10506, 10558)
+#remove duplicated/mis-entered samples (copied over from effort file)
+dataEntry_ids <- c(1698, 1858, 1862, 2009, 2477, 2826, 3485, 6971)
+
+#entries with condition code not noted
+# 10137, 10161, 10225, 10257, 10348, 10367, 11129
+
+Sample_effort <- (fish_ref_clean %>% select(-SampleDate)) %>%
+  filter(!(EventID %in% c(fykeNotSet_ids, dataEntry_ids))) %>%
+  left_join(trapeffort_clean, by = c("StationCode", "EventID", "MethodCode"))%>%
+  mutate(Datetime = if_else(is.na(Datetime.y), ymd_hms(Datetime.x), ymd_hms(Datetime.y)),
+        SampleDate = as.Date(Datetime)) %>%
+  dplyr::select(-Datetime.x,  -Datetime.y, -Datetime.x, -Datetime.y)%>%
+  dplyr::select(EventID, Datetime, SampleDate, StationCode, MethodCode, everything())%>%
+  filter(!is.na(EventID),
+         !is.na(Datetime)) %>%
+  arrange(MethodCode)
+
+```
+
+
+
+
