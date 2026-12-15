@@ -38,12 +38,6 @@ methods <- c("FKTR", "RSTR")
 DateFirst <- as.Date("1998-01-01")
 DateLast <- as.Date("2025-10-01")
 
-#fix known gear issues before proceeding (scientific review etc)  
-# sample$MethodCode[sample$SampleID == 10648] <- "RSTR" - corrected
-# sample$GearID[sample$SampleID == 10648] <- "RSTR8"
-# sample$StationCode[sample$SampleID == 8396] <- "BL1" - removed
-# sample$MethodCode[sample$SampleID == 10643] <- "FKTR"
-# sample$GearID[sample$SampleID == 10643] <- "FKTR"- corrected
 
 f_cleancolumnsandmerge <- function(stationsOfInterest, methods, DateFirst, DateLast) {
   fykerstr <- sample %>% 
@@ -109,13 +103,7 @@ sampeffort2 <- f_qaqc1(fykeNotSet_ids, dataEntry_ids)
 Fill in blank/NA entries and fix incorrect entries
 ```{r}
 sampeffort3 <- sampeffort2
-#Some samples didn't have status entered - confirm with scanned data sheet
-# sampeffort3$TrapStatus[sampeffort2$SampleID == 7447] <- "Check"
-# sampeffort3$TrapStatus[sampeffort2$SampleID == 3485] <- "Check"
-# sampeffort3$TrapStatus[sampeffort2$SampleID == 5028] <- "Check"
-# sampeffort3$TrapStatus[sampeffort2$SampleID == 1917] <- "Check"
-# sampeffort3$TrapStatus[sampeffort2$SampleID == 6820] <- "Pull"
-# sampeffort3$TrapStatus[sampeffort2$SampleID == 10746] <- "Check"
+
 
 #some marked as set end up having fish data with them so change to "check" for the purpose of not removing them
 sampeffortcatch <- left_join(sampeffort3, catch) %>%
@@ -124,49 +112,16 @@ set <- filter(sampeffortcatch, TrapStatus == "Set" & !is.na(OrganismCode))
 
 # Set: 1001, 2811, 2797, 3308, 2363, 2352, 2354, 2358
 # These should be set to catch = "NA" in the future
-# sampeffort3$TrapStatus[sampeffort2$SampleID == 2810] <- "Check"
-# sampeffort3$TrapStatus[sampeffort2$SampleID == 23] <- "Check"
-# sampeffort3$TrapStatus[sampeffort2$SampleID == 6237] <- "Check"
+
 sampeffort3$TrapStatus[sampeffort2$SampleID == 2892] <- "Check"
-# sampeffort3$TrapStatus[sampeffort2$SampleID == 8195] <- "Check"
+
 sampeffort3$TrapStatus[sampeffort2$SampleID == 8981] <- "Check"
 
-# Older data (from Nicole)
-# sampeffort3$TrapStatus[sampeffort2$SampleID == 1697] <- "Pull"
-# sampeffort3$TrapStatus[sampeffort2$SampleID == 1626] <- "Set"
-# sampeffort3$TrapStatus[sampeffort2$SampleID == 2510] <- "Set"
-# sampeffort3$TrapStatus[sampeffort2$SampleID == 3011] <- "Set"
-
-# Incorrectly entered
-# sampeffort3$TrapStatus[sampeffort2$SampleID == 3590] <- "Check"
-# sampeffort3$TrapStatus[sampeffort2$SampleID == 3589] <- "Set"
-# sampeffort3$TrapStatus[sampeffort2$SampleID == 6237] <- "Set"
-# sampeffort3$TrapStatus[sampeffort2$SampleID == 8195] <- "Set"
 
 #two dates with no time recorded (sample ID 6954), add in an approximate time based on check times the day before and after so hours for that day and the day after can be appropriately calculated
 sampeffort3$SampleTime[sampeffort2$SampleID == 6954] <- "11:00:00"
 sampeffort3$SampleTime[sampeffort2$SampleID == 6431] <- "10:40:00"
-# sampeffort3$SampleTime[sampeffort2$SampleID == 7657] <- "10:40:00" # looks like 16:40 but probably 10:40
 
-# Incorrect Dates
-# sampeffort3$Date[sampeffort2$SampleID == 3501] <- as.Date("2009-07-09")
-# sampeffort3$SampleDate[sampeffort2$SampleID == 3501] <- "7/9/2009"# Missing entry from 7/8/2008 and other entries in July 2008. It says pulled for the season on 6/27/2008, but there are more data sheets from July in the scanned data sheets. Listed in effort and samp, but for some reason not showing up 
-# sampeffort3$Date[sampeffort2$SampleID == 3589] <- as.Date("2010-03-22")
-# sampeffort3$SampleDate[sampeffort2$SampleID == 3589] <- "3/22/2010"
-# 
-# sampeffort3$Date[sampeffort2$SampleID == 7558] <- as.Date("2017-05-24")
-# sampeffort3$SampleDate[sampeffort2$SampleID == 7558] <- "5/24/2017"
-# 
-# sampeffort3$Date[sampeffort2$SampleID == 7558] <- as.Date("2017-05-24")
-# sampeffort3$SampleDate[sampeffort2$SampleID == 7558] <- "5/24/2017"
-# 
-# # There are two entries for 6/13/2017. Chose this one to be the next day because of SampleID pattern, but not 100% sure which one was which day.
-# sampeffort3$Date[sampeffort2$SampleID == 7620] <- as.Date("2017-06-14")
-# sampeffort3$SampleDate[sampeffort2$SampleID == 7620] <- "6/14/2017"
-# 
-# # 2/19 was president's day and fyke was set 2/20 (Tuesday), so guessing screw trap was also set 2/20 and not 2/19. 
-# sampeffort3$Date[sampeffort2$SampleID == 7966] <- as.Date("2018-02-20")
-# sampeffort3$SampleDate[sampeffort2$SampleID == 7966] <- "2/20/2018"
 
 ```
 
@@ -177,12 +132,6 @@ sampeffort3$DateTime = mdy_hms(paste(sampeffort3$SampleDate, sampeffort3$SampleT
 str(sampeffort3)
 
 sampeffort3$SampleDate <- mdy(sampeffort3$SampleDate)
-
-#rev counter written wrong, confirmed with data sheets
-# sampeffort3$Rev.Counter[sampeffort3$SampleID == 6435] <- 69832
-# sampeffort3$Rev.Counter[sampeffort3$SampleID == 6925] <- 103007 #confirmed with datasheet
-# sampeffort3$Rev.Counter[sampeffort3$SampleID == 10704] <- 104604 #confirmed with datasheet
-# sampeffort3$Rev.Counter[sampeffort3$SampleID == 8668] <- 321484 # confirmed with datasheet
 
 sampeffort4 <- sampeffort3 %>% 
   rename(RevCounter = Rev.Counter) %>% 
