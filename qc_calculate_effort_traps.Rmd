@@ -16,6 +16,7 @@ editor_options:
 ## Edited by L. Vance on 14 July, 2023 to include through June 2023 data
 ## edit L.Vance Jan 2025 for update through WY24
 ## edit L. Vance 10/2025 for update through WY25
+## edit L. Vance 12/26 for update through WY26 and database update
 
 # Read in data and clean
 ```{r setup, include=FALSE}
@@ -52,7 +53,6 @@ f_cleancolumnsandmerge <- function(stationsOfInterest, methods, DateFirst, DateL
 #updating line due to join issue removing status, etc that did not happen in previous publishings
 
 sampeffort <- f_cleancolumnsandmerge(stationsOfInterest, methods, DateFirst, DateLast)
-# Failed to parse is (sample ID 6378) that does not have a date included; digging in the Access database shows there was no fish or environmental data associated with this date so it was probably a mis-entry & can be removed
 
 #renaming and cleaning up duplicate samplerowid column
 sampeffort <- sampeffort %>% 
@@ -85,19 +85,16 @@ fykeNotSet_ids <- c(3192, 7118, 7641, 8050, 8051, 8361, 9261,
 
 gear.na <- filter(sampeffort, is.na(GearConditionCode) | GearConditionCode == "")
 
-#search records from gear.na and remove duplicated/mis-entered samples
-dataEntry_ids <- c(1698, 1858, 1862, 2009, 2477, 2826, 3485, 6971, 11123)
-
 #entries with condition code not noted
 # 10137, 10161, 10225, 10257, 10348, 10367. 11129 (WQ wasn't taken at set, entered into db without WQ just date/time)
+#updated these entries in db to have condition code based on veg code and available comments
 
 f_qaqc1 <- function(fykeNotset_ids, dataEntry_ids) {
 sampeffort %>%
-  dplyr::filter(!(SampleID %in% fykeNotSet_ids)) %>%
-  dplyr::filter(!(SampleID %in% dataEntry_ids))
+  dplyr::filter(!(SampleID %in% fykeNotSet_ids))
 }
 
-sampeffort2 <- f_qaqc1(fykeNotSet_ids, dataEntry_ids)
+sampeffort2 <- f_qaqc1(fykeNotSet_ids)
 ```
 
 Fill in blank/NA entries and fix incorrect entries
@@ -109,14 +106,6 @@ sampeffort3 <- sampeffort2
 sampeffortcatch <- left_join(sampeffort3, catch) %>%
   select(-c(WeatherCode:SampleRowID, TotalLength:FishTagID, s_ColLineage:s_Lineage))
 set <- filter(sampeffortcatch, TrapStatus == "Set" & !is.na(OrganismCode))
-
-# Set: 1001, 2811, 2797, 3308, 2363, 2352, 2354, 2358
-# These should be set to catch = "NA" in the future
-
-sampeffort3$TrapStatus[sampeffort2$SampleID == 2892] <- "Check"
-
-sampeffort3$TrapStatus[sampeffort2$SampleID == 8981] <- "Check"
-
 
 #two dates with no time recorded (sample ID 6954), add in an approximate time based on check times the day before and after so hours for that day and the day after can be appropriately calculated
 sampeffort3$SampleTime[sampeffort2$SampleID == 6954] <- "11:00:00"
@@ -247,6 +236,6 @@ sampeffort.hours<- select(qc3, c(StationCode, MethodCode, Date, DateTime, Sample
 
 #write new .csv based on calculated effort
 ```{r}
-write.csv(sampeffort.hours, file = "data_raw/YBFMP_TrapHours_2010_2025.csv", row.names = FALSE)
+write.csv(sampeffort.hours, file = "data_raw/YBFMP_TrapHours_2010_2026.csv", row.names = FALSE)
 ```
 
